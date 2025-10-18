@@ -2,3 +2,10 @@ node_modules/
 dist/
 .codex/
 .specify/
+build/
+coverage/
+*.log
+logs/
+tmp-logs/
+npm-debug.log*
+.env*

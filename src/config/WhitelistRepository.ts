@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { promises as fs } from "node:fs";
 
-import { parse as parseJson5 } from "json5";
+import JSON5 from "json5";
 
 import {
   CommandWhitelistEntry,
@@ -72,7 +72,7 @@ export class WhitelistRepository {
 
   private parseWhitelist(fileContent: string): unknown {
     try {
-      return parseJson5(fileContent);
+      return JSON5.parse(fileContent);
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Unknown JSON5 parse error";
       throw createMcpError("WHITELIST_LOAD_FAILED", {

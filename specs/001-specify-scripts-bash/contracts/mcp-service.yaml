@@ -1,0 +1,279 @@
+openapi: 3.1.0
+info:
+  title: Shell Command MCP Service
+  version: 0.1.0
+servers:
+  - url: http://127.0.0.1:{port}
+    description: Local-only MCP HTTP endpoint
+paths:
+  /mcp/commands/execute:
+    post:
+      summary: Execute an approved shell command
+      description: >
+        Validates the requested command against the whitelist, executes it using a
+        controlled child process, and streams output chunks to the caller.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommandExecutionRequest'
+      responses:
+        '200':
+          description: Command accepted and execution started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandExecutionAccepted'
+        '403':
+          description: Command rejected by whitelist policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandRejectedError'
+        '422':
+          description: Invalid arguments or malformed payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+        '500':
+          description: Internal execution failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalError'
+      x-streamable:
+        protocol: http-chunked
+        mediaType: application/json
+        schema:
+          $ref: '#/components/schemas/ExecutionStreamEvent'
+  /mcp/commands/{requestId}/status:
+    get:
+      summary: Query current execution status
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current command status snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandExecutionStatus'
+        '404':
+          description: Request identifier not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+  /mcp/whitelist/reload:
+    post:
+      summary: Reload whitelist configuration
+      description: Hot-reloads the whitelist file. When reload fails, returns last valid signature.
+      responses:
+        '200':
+          description: Whitelist successfully reloaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhitelistReloadResult'
+        '500':
+          description: Reload failure due to validation error or IO issue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalError'
+  /mcp/health:
+    get:
+      summary: Retrieve service health snapshot
+      responses:
+        '200':
+          description: Service health information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceHealthSnapshot'
+components:
+  schemas:
+    CommandExecutionRequest:
+      type: object
+      required:
+        - commandId
+        - arguments
+      properties:
+        commandId:
+          type: string
+          description: Identifier of the approved whitelist entry.
+        arguments:
+          type: array
+          items:
+            type: string
+          description: Fully resolved argument list after template substitution.
+        requestedBy:
+          type: string
+          description: Caller identifier provided by MCP client context.
+        timeoutSeconds:
+          type: integer
+          minimum: 1
+          maximum: 300
+          default: 30
+    CommandExecutionAccepted:
+      type: object
+      required:
+        - requestId
+        - streamEndpoint
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        streamEndpoint:
+          type: string
+          description: Relative URL for consuming the stream (e.g. /mcp/streams/{requestId})
+    ExecutionStreamEvent:
+      type: object
+      required:
+        - requestId
+        - sequence
+        - channel
+        - payload
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        sequence:
+          type: integer
+          minimum: 0
+        channel:
+          type: string
+          enum: [stdout, stderr, status]
+        payload:
+          type: string
+          description: Chunk of command output or status event.
+    CommandExecutionStatus:
+      type: object
+      required:
+        - requestId
+        - status
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, REJECTED, TIMEOUT]
+        exitCode:
+          type: integer
+          nullable: true
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+    WhitelistReloadResult:
+      type: object
+      required:
+        - reloadedAt
+        - activeEntries
+      properties:
+        reloadedAt:
+          type: string
+          format: date-time
+        activeEntries:
+          type: integer
+        checksum:
+          type: string
+          description: Hash of the active whitelist configuration.
+        warnings:
+          type: array
+          items:
+            type: string
+    ServiceHealthSnapshot:
+      type: object
+      required:
+        - status
+        - uptimeSeconds
+        - activeRequests
+        - lastWhitelistReloadedAt
+      properties:
+        status:
+          type: string
+          enum: [READY, DEGRADED, FAILED]
+        uptimeSeconds:
+          type: integer
+          minimum: 0
+        activeRequests:
+          type: integer
+          minimum: 0
+        lastWhitelistReloadedAt:
+          type: string
+          format: date-time
+        errors:
+          type: array
+          items:
+            type: string
+    CommandRejectedError:
+      type: object
+      required:
+        - code
+        - message
+        - reasons
+      properties:
+        code:
+          type: string
+          enum: [WHITELIST_REJECTED]
+        message:
+          type: string
+        reasons:
+          type: array
+          items:
+            type: string
+    ValidationError:
+      type: object
+      required:
+        - code
+        - message
+        - details
+      properties:
+        code:
+          type: string
+          enum: [VALIDATION_ERROR]
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            type: string
+    InternalError:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum: [INTERNAL_ERROR]
+        message:
+          type: string
+        correlationId:
+          type: string
+          format: uuid
+          nullable: true
+    NotFoundError:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum: [NOT_FOUND]
+        message:
+          type: string

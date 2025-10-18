@@ -1,0 +1,12 @@
+# Exclude internal development artifacts from npm package publications
+.specify/
+specs/
+tests/
+logs/
+coverage/
+.codex/
+scripts/start-mcp.sh
+tsconfig.json
+vitest.config.ts
+*.log
+.env*

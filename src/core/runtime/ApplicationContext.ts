@@ -1,4 +1,6 @@
 import { WhitelistRepository } from "@src/config/WhitelistRepository";
+import { WhitelistWatcher } from "@src/config/WhitelistWatcher";
+import type { WhitelistSnapshot } from "@src/config/WhitelistRepository";
 import type { CommandExecutionResult } from "@src/core/domain/command-models";
 import type { AuditTrailWriter } from "@src/logging/AuditTrailWriter";
 
@@ -12,6 +14,7 @@ export type ApplicationContextOptions<TExecutor> = {
   createAuditTrailWriter: (dependencies: AuditTrailWriterFactoryDependencies) => AuditTrailWriter;
   createCommandExecutor: (dependencies: CommandExecutorDependencies) => TExecutor;
   createWhitelistRepository?: (whitelistFilePath: string) => WhitelistRepository;
+  createWhitelistWatcher?: (dependencies: WhitelistWatcherFactoryDependencies) => WhitelistWatcher;
 };
 
 export type AuditTrailWriterFactoryDependencies = {
@@ -23,10 +26,18 @@ export type CommandExecutorDependencies = {
   createAuditTrailWriter: () => AuditTrailWriter;
 };
 
+export type WhitelistWatcherFactoryDependencies = {
+  repository: WhitelistRepository;
+  filePath: string;
+  onReload: (snapshot: WhitelistSnapshot) => void;
+};
+
 export class ApplicationContext<TExecutor = CommandExecutor> {
   private whitelistRepositoryInstance: WhitelistRepository | undefined;
 
   private commandExecutorInstance: TExecutor | undefined;
+
+  private whitelistWatcherInstance: WhitelistWatcher | undefined;
 
   constructor(private readonly options: ApplicationContextOptions<TExecutor>) {}
 
@@ -54,12 +65,42 @@ export class ApplicationContext<TExecutor = CommandExecutor> {
     return this.commandExecutorInstance;
   }
 
+  public getWhitelistWatcher(): WhitelistWatcher {
+    if (!this.whitelistWatcherInstance) {
+      const factory = this.options.createWhitelistWatcher ?? defaultWhitelistWatcherFactory;
+      this.whitelistWatcherInstance = factory({
+        repository: this.getWhitelistRepository(),
+        filePath: this.options.whitelistFilePath,
+        onReload: () => this.handleWhitelistReload()
+      });
+    }
+    return this.whitelistWatcherInstance;
+  }
+
   public dispose(): void {
     this.commandExecutorInstance = undefined;
     this.whitelistRepositoryInstance = undefined;
+    if (this.whitelistWatcherInstance) {
+      void this.whitelistWatcherInstance.stop?.();
+      this.whitelistWatcherInstance = undefined;
+    }
+  }
+
+  private handleWhitelistReload(): void {
+    this.commandExecutorInstance = undefined;
   }
 }
 
 function defaultWhitelistRepositoryFactory(filePath: string): WhitelistRepository {
   return new WhitelistRepository(filePath);
+}
+
+function defaultWhitelistWatcherFactory(
+  dependencies: WhitelistWatcherFactoryDependencies
+): WhitelistWatcher {
+  return new WhitelistWatcher({
+    repository: dependencies.repository,
+    filePath: dependencies.filePath,
+    onReload: dependencies.onReload
+  });
 }
